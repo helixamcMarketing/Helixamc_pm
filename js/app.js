@@ -32,6 +32,7 @@ const MENU = [
     items: [
       { id: 'leads_list', label: '신청 목록', dot: null },
       { id: 'leads_utm_labels', label: '유입 소재 관리', dot: null },
+      { id: 'phone_calls', label: '전화 상담', dot: null },
     ]
   },
   {
@@ -80,6 +81,7 @@ function switchBranch(branchId) {
     db.ref(`branches/${currentBranch}/adlog`).off();
     db.ref(`branches/${currentBranch}/utm_content_labels`).off();
     db.ref(`branches/${currentBranch}/blogs`).off();
+    db.ref(`branches/${currentBranch}/phone_clicks`).off();
   } catch (e) { console.warn('[branch] listener off error:', e); }
 
   // 지점 저장 후 페이지 새로고침으로 모든 상태·캐시 완전 초기화
@@ -402,6 +404,196 @@ function initBlogsListener() {
       renderBlogManage();
     }
   });
+}
+
+let phoneClicksCache = {};
+
+function initPhoneClicksListener() {
+  db.ref(`branches/${currentBranch}/phone_clicks`).on('value', (snap) => {
+    phoneClicksCache = snap.val() || {};
+    if (curPageId === 'phone_calls') {
+      renderPhoneCalls();
+    }
+    if (curPageId === 'adlog_dashboard' && currentBranch === 'seocho') {
+      if (typeof renderDashboard === 'function') renderDashboard();
+    }
+  });
+}
+
+let phoneCallsFilters = {
+  startDate: '',
+  endDate: '',
+  media: ''
+};
+
+function renderPhoneCalls() {
+  const escapeHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  // 기본 필터 범위: 이번 달 1일 ~ 말일
+  if (!phoneCallsFilters.startDate || !phoneCallsFilters.endDate) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const first = new Date(y, m, 1);
+    const last = new Date(y, m + 1, 0);
+    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    phoneCallsFilters.startDate = fmt(first);
+    phoneCallsFilters.endDate = fmt(last);
+  }
+
+  const entries = Object.entries(phoneClicksCache || {});
+
+  // 필터 적용
+  const startTs = phoneCallsFilters.startDate ? new Date(phoneCallsFilters.startDate + 'T00:00:00').getTime() : 0;
+  const endTs = phoneCallsFilters.endDate ? new Date(phoneCallsFilters.endDate + 'T23:59:59').getTime() : Infinity;
+
+  const filtered = entries.filter(([, v]) => {
+    if (!v.clickedAt) return false;
+    const ts = new Date(v.clickedAt).getTime();
+    if (isNaN(ts)) return false;
+    if (ts < startTs || ts > endTs) return false;
+    if (phoneCallsFilters.media && v.media !== phoneCallsFilters.media) return false;
+    return true;
+  });
+
+  filtered.sort(([, a], [, b]) => new Date(b.clickedAt).getTime() - new Date(a.clickedAt).getTime());
+
+  const mediaColors = {
+    '메타': '#1877F2', '구글': '#EA4335', '당근': '#FF6F0F',
+    '카카오': '#FAE100', '틱톡': '#7B2FBE', '네이버': '#03C75A',
+    '직접유입': '#8A96A8', '홈페이지': '#00C8A8'
+  };
+
+  const MEDIA_OPTIONS = ['메타','구글','당근','카카오','틱톡','네이버','홈페이지','직접유입'];
+
+  const mediaOptionsHtml = ['<option value="">전체 매체</option>']
+    .concat(MEDIA_OPTIONS.map(m => `<option value="${m}" ${phoneCallsFilters.media === m ? 'selected' : ''}>${m}</option>`))
+    .join('');
+
+  const rows = filtered.length === 0
+    ? `<tr><td colspan="6" style="text-align:center;color:var(--text-mute);padding:40px;font-size:13px;">조건에 맞는 전화 클릭 이력이 없습니다.</td></tr>`
+    : filtered.map(([key, v]) => {
+        const d = new Date(v.clickedAt);
+        const dateStr = isNaN(d.getTime()) ? '-' :
+          d.toLocaleString('ko-KR', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });
+        const mediaColor = mediaColors[v.media] || '#8A96A8';
+        const mediaBadge = v.media
+          ? `<span style="padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;background:${mediaColor}22;color:${mediaColor};">${escapeHtml(v.media)}</span>`
+          : '<span style="color:var(--text-mute);font-size:11px;">-</span>';
+        const utmContentRaw = v.utm_content || '';
+        const utmContentLabel = utmContentRaw ? getUtmContentLabel(utmContentRaw) : '';
+        const utmContentDisplay = utmContentRaw
+          ? `${escapeHtml(utmContentLabel)}${utmContentRaw !== utmContentLabel ? ` <span style="color:var(--text-mute);font-size:11px;font-family:var(--font-mono);">(${escapeHtml(utmContentRaw)})</span>` : ''}`
+          : '<span style="color:var(--text-mute);font-size:11px;">-</span>';
+        const campaignText = v.utm_campaign ? escapeHtml(v.utm_campaign) : '<span style="color:var(--text-mute);font-size:11px;">-</span>';
+        const pageText = v.page ? escapeHtml(v.page) : '<span style="color:var(--text-mute);font-size:11px;">-</span>';
+        const referrerText = v.referrer ? escapeHtml(v.referrer.length > 40 ? v.referrer.slice(0,40) + '…' : v.referrer) : '<span style="color:var(--text-mute);font-size:11px;">-</span>';
+        return `
+          <tr>
+            <td style="width:160px;text-align:left;font-size:12px;color:var(--text-sub);">${dateStr}</td>
+            <td style="width:100px;text-align:left;">${mediaBadge}</td>
+            <td style="text-align:left;font-size:13px;">${utmContentDisplay}</td>
+            <td style="width:220px;text-align:left;font-family:var(--font-mono);font-size:12px;color:var(--text-sub);">${campaignText}</td>
+            <td style="width:140px;text-align:left;font-family:var(--font-mono);font-size:12px;color:var(--text-sub);">${pageText}</td>
+            <td style="width:240px;text-align:left;font-size:12px;color:var(--text-sub);" title="${escapeHtml(v.referrer || '')}">${referrerText}</td>
+          </tr>`;
+      }).join('');
+
+  document.getElementById('content').innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
+      <div class="section-title">전화 상담 <span class="section-badge">${filtered.length}건</span></div>
+      <button onclick="downloadPhoneCallsCsv()" style="padding:8px 16px;background:var(--green);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;">엑셀 다운로드</button>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:20px;flex-wrap:wrap;">
+      <input type="date" id="phoneStartDate" value="${phoneCallsFilters.startDate}" onchange="onPhoneFilterChange()" style="background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;color:var(--text);outline:none;">
+      <span style="color:var(--text-mute);">~</span>
+      <input type="date" id="phoneEndDate" value="${phoneCallsFilters.endDate}" onchange="onPhoneFilterChange()" style="background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;color:var(--text);outline:none;">
+      <select id="phoneMediaFilter" onchange="onPhoneFilterChange()" style="background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;color:var(--text);outline:none;">
+        ${mediaOptionsHtml}
+      </select>
+      <button onclick="resetPhoneFilters()" style="padding:8px 14px;background:transparent;border:1px solid var(--border);color:var(--text-sub);border-radius:8px;font-size:13px;cursor:pointer;">초기화</button>
+    </div>
+
+    <div class="table-wrap">
+      <table style="table-layout:fixed;width:100%;">
+        <thead><tr>
+          <th style="text-align:left;width:160px;">클릭 일시</th>
+          <th style="text-align:left;width:100px;">매체</th>
+          <th style="text-align:left;">유입 소재</th>
+          <th style="text-align:left;width:220px;">캠페인</th>
+          <th style="text-align:left;width:140px;">페이지</th>
+          <th style="text-align:left;width:240px;">유입 경로</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+function onPhoneFilterChange() {
+  phoneCallsFilters.startDate = document.getElementById('phoneStartDate')?.value || '';
+  phoneCallsFilters.endDate = document.getElementById('phoneEndDate')?.value || '';
+  phoneCallsFilters.media = document.getElementById('phoneMediaFilter')?.value || '';
+  renderPhoneCalls();
+}
+
+function resetPhoneFilters() {
+  phoneCallsFilters = { startDate: '', endDate: '', media: '' };
+  renderPhoneCalls();
+}
+
+function downloadPhoneCallsCsv() {
+  const entries = Object.entries(phoneClicksCache || {});
+  const startTs = phoneCallsFilters.startDate ? new Date(phoneCallsFilters.startDate + 'T00:00:00').getTime() : 0;
+  const endTs = phoneCallsFilters.endDate ? new Date(phoneCallsFilters.endDate + 'T23:59:59').getTime() : Infinity;
+
+  const filtered = entries.filter(([, v]) => {
+    if (!v.clickedAt) return false;
+    const ts = new Date(v.clickedAt).getTime();
+    if (isNaN(ts)) return false;
+    if (ts < startTs || ts > endTs) return false;
+    if (phoneCallsFilters.media && v.media !== phoneCallsFilters.media) return false;
+    return true;
+  });
+
+  filtered.sort(([, a], [, b]) => new Date(b.clickedAt).getTime() - new Date(a.clickedAt).getTime());
+
+  const esc = (s) => {
+    const str = String(s == null ? '' : s);
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return '"' + str.replace(/"/g, '""') + '"';
+    }
+    return str;
+  };
+
+  const header = '클릭일시,매체,소재(raw),소재명,캠페인,페이지,유입경로,userAgent';
+  const rows = filtered.map(([, v]) => {
+    const d = new Date(v.clickedAt);
+    const dateStr = isNaN(d.getTime()) ? '' :
+      d.toLocaleString('ko-KR', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });
+    return [
+      esc(dateStr),
+      esc(v.media || ''),
+      esc(v.utm_content || ''),
+      esc(v.utm_content ? getUtmContentLabel(v.utm_content) : ''),
+      esc(v.utm_campaign || ''),
+      esc(v.page || ''),
+      esc(v.referrer || ''),
+      esc(v.userAgent || '')
+    ].join(',');
+  }).join('\n');
+
+  const csvContent = '\uFEFF' + header + '\n' + rows;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  const today = new Date().toISOString().slice(0, 10);
+  link.download = `전화상담_${today}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 async function renderBlogManage() {
@@ -921,6 +1113,7 @@ function render() {
   else if (curPageId.startsWith('adlog_')) renderMediaTable(curPageId.replace('adlog_', ''));
   else if (curPageId === 'leads_list') renderLeads();
   else if (curPageId === 'leads_utm_labels') renderUtmLabels();
+  else if (curPageId === 'phone_calls') renderPhoneCalls();
   else if (curPageId === 'blog_manage') renderBlogManage();
   else if (curPageId === 'sales_dashboard') renderSalesDashboard();
   else if (curPageId === 'sales_monthly') renderSalesMonthly();
@@ -2352,6 +2545,7 @@ updateMonthLabel();
 showLoading();
 initUtmLabels();
 initBlogsListener();
+initPhoneClicksListener();
 initLeadsNotification();
 (async () => {
   await fetchAllData();

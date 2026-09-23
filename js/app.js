@@ -408,6 +408,27 @@ function initBlogsListener() {
 
 let phoneClicksCache = {};
 
+function getPhoneClicksForMedia(mediaId, year, month) {
+  const mediaNameMap = {
+    'meta': '메타', 'google': '구글', 'daangn': '당근',
+    'kakao': '카카오', 'tiktok': '틱톡', 'naver': '네이버',
+    'homepage': '홈페이지'
+  };
+  const targetMediaName = mediaNameMap[mediaId];
+  if (!targetMediaName) return {};
+
+  const result = {};
+  Object.values(phoneClicksCache || {}).forEach(v => {
+    if (!v.clickedAt || v.media !== targetMediaName) return;
+    const d = new Date(v.clickedAt);
+    if (isNaN(d.getTime())) return;
+    if (d.getFullYear() !== year || d.getMonth() + 1 !== month) return;
+    const day = String(d.getDate());
+    result[day] = (result[day] || 0) + 1;
+  });
+  return result;
+}
+
 function initPhoneClicksListener() {
   db.ref(`branches/${currentBranch}/phone_clicks`).on('value', (snap) => {
     phoneClicksCache = snap.val() || {};
@@ -2020,7 +2041,10 @@ function renderMediaTable(mediaId) {
   const media = MEDIA.find(m => m.id === mediaId);
   const days  = daysInMonth(curYear, curMonth);
   const data  = loadData(curYear, curMonth, mediaId);
-  let totalSpend = 0, totalDB = 0, totalRevenue = 0, totalInvalidDB = 0;
+  const showPhone = (currentBranch === 'seocho');
+  const phoneCounts = showPhone ? getPhoneClicksForMedia(mediaId, curYear, curMonth) : {};
+
+  let totalSpend = 0, totalDB = 0, totalRevenue = 0, totalInvalidDB = 0, totalPhone = 0;
   let rows = '';
 
   for (let d = 1; d <= days; d++) {
@@ -2031,13 +2055,18 @@ function renderMediaTable(mediaId) {
     const dbV      = row.db      !== '' ? Number(row.db)      : null;
     const revenueV = row.revenue !== '' ? Number(row.revenue) : null;
     const invalidDbV = row.invalidDb !== '' && row.invalidDb != null ? Number(row.invalidDb) : 0;
+    const phoneV = phoneCounts[String(d)] || 0;
     const cpa  = calcCPA(spendV, dbV);
     const roas = calcROAS(revenueV, spendV);
     if (spendV)   totalSpend   += spendV;
     if (dbV)      totalDB      += dbV;
     if (revenueV) totalRevenue += revenueV;
     if (invalidDbV) totalInvalidDB += invalidDbV;
+    if (phoneV) totalPhone += phoneV;
     const dateStyle = isWE ? `color:${dow===0?'#FF453A':'#4F8EF7'};` : '';
+    const phoneCell = showPhone
+      ? `<td style="text-align:center;color:${phoneV > 0 ? 'var(--accent)' : 'var(--text-mute)'};font-family:var(--font-mono);font-size:13px;">${phoneV > 0 ? phoneV : '-'}</td>`
+      : '';
     rows += `
       <tr>
         <td class="td-date">
@@ -2049,6 +2078,7 @@ function renderMediaTable(mediaId) {
           <input class="cell-input" type="text" inputmode="numeric" placeholder="0" value="${row.db}" data-day="${d}" data-field="db" data-media="${mediaId}" onchange="onCellChange(this)" onfocus="this.select()" style="${invalidDbV > 0 ? 'padding-right:48px;' : ''}" ${isUnlocked?'':'disabled'}>
           ${invalidDbV > 0 ? `<span style="position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--red);font-family:var(--font-mono);font-size:12px;font-weight:500;pointer-events:none;">(${invalidDbV})</span>` : ''}
         </td>
+        ${phoneCell}
         <td class="td-cpa ${cpa?'filled':''}" id="cpa_${mediaId}_${d}">${cpa ? fmtMoney(cpa)+' ₩' : '-'}</td>
         <td><input class="cell-input" type="text" inputmode="numeric" placeholder="0" value="${row.revenue}" data-day="${d}" data-field="revenue" data-media="${mediaId}" onchange="onCellChange(this)" onfocus="this.select()" ${isUnlocked?'':'disabled'}></td>
         <td class="td-roas ${roas?(Number(roas)>=100?'good':'bad'):''}" id="roas_${mediaId}_${d}">${roas ? fmtMoney(roas)+'%' : '-'}</td>
@@ -2057,6 +2087,11 @@ function renderMediaTable(mediaId) {
 
   const totalCPA  = calcCPA(totalSpend, totalDB);
   const totalROAS = calcROAS(totalRevenue, totalSpend);
+  const phoneHeaderCell = showPhone ? `<th class="col-phone">전화 클릭</th>` : '';
+  const phoneFooterCell = showPhone
+    ? `<td id="foot_phone_${mediaId}" style="color:${totalPhone > 0 ? 'var(--accent)' : 'var(--text-mute)'};font-family:var(--font-mono);">${totalPhone > 0 ? fmtMoney(totalPhone) : '-'}</td>`
+    : '';
+
   document.getElementById('content').innerHTML = `
     <div class="section-header">
       <div class="section-title">
@@ -2070,6 +2105,7 @@ function renderMediaTable(mediaId) {
           <th class="col-date">날짜</th>
           <th class="col-spend">소진 광고비 (₩)</th>
           <th class="col-db">유입 DB (건)</th>
+          ${phoneHeaderCell}
           <th class="col-cpa">DB 단가 (₩)</th>
           <th class="col-revenue">매출 (₩)</th>
           <th class="col-roas">ROAS</th>
@@ -2079,6 +2115,7 @@ function renderMediaTable(mediaId) {
           <td>합계</td>
           <td id="foot_spend_${mediaId}">${totalSpend ? fmtMoney(totalSpend) : '-'}</td>
           <td id="foot_db_${mediaId}">${totalDB ? fmtMoney(totalDB) : '-'}${totalInvalidDB > 0 ? ` <span style="color:var(--red);">(${fmtMoney(totalInvalidDB)})</span>` : ''}</td>
+          ${phoneFooterCell}
           <td class="total-cpa" id="foot_cpa_${mediaId}">${totalCPA ? fmtMoney(totalCPA)+' ₩' : '-'}</td>
           <td id="foot_revenue_${mediaId}">${totalRevenue ? fmtMoney(totalRevenue) : '-'}</td>
           <td class="total-cpa" id="foot_roas_${mediaId}">${totalROAS ? fmtMoney(totalROAS)+'%' : '-'}</td>
@@ -2161,7 +2198,8 @@ function renderDashboard() {
   }
 
   const days = daysInMonth(curYear, curMonth);
-  let grandSpend=0, grandDB=0, grandRevenue=0, grandInvalidDB=0;
+  const showPhone = (currentBranch === 'seocho');
+  let grandSpend=0, grandDB=0, grandRevenue=0, grandInvalidDB=0, grandPhone=0;
   const summaries = MEDIA.map(m => {
     const data = loadData(curYear, curMonth, m.id);
     let spend=0, db=0, revenue=0, invalidDb=0;
@@ -2172,30 +2210,52 @@ function renderDashboard() {
       if (r.revenue !== '' && r.revenue != null) revenue += Number(r.revenue);
       if (r.invalidDb !== '' && r.invalidDb != null) invalidDb += Number(r.invalidDb);
     }
-    grandSpend += spend; grandDB += db; grandRevenue += revenue; grandInvalidDB += invalidDb;
-    return { ...m, spend, db, revenue, invalidDb, cpa: calcCPA(spend,db), roas: calcROAS(revenue,spend) };
+    let phoneClicks = 0;
+    if (showPhone) {
+      const pc = getPhoneClicksForMedia(m.id, curYear, curMonth);
+      phoneClicks = Object.values(pc).reduce((sum, n) => sum + n, 0);
+    }
+    grandSpend += spend; grandDB += db; grandRevenue += revenue; grandInvalidDB += invalidDb; grandPhone += phoneClicks;
+    return { ...m, spend, db, revenue, invalidDb, phoneClicks, cpa: calcCPA(spend,db), roas: calcROAS(revenue,spend) };
   });
   const grandCPA  = calcCPA(grandSpend, grandDB);
   const grandROAS = calcROAS(grandRevenue, grandSpend);
 
+  const phoneKpiCard = showPhone
+    ? `<div class="kpi-card"><div class="kpi-label">전화 클릭</div><div class="kpi-value" style="color:var(--accent)">${grandPhone ? fmtMoney(grandPhone) : '0'}</div><div class="kpi-sub">건 · ${curYear}.${String(curMonth).padStart(2,'0')}</div></div>`
+    : '';
+
   const kpiHtml = `<div class="dash-grid">
     <div class="kpi-card"><div class="kpi-label">총 소진 광고비</div><div class="kpi-value">${grandSpend ? fmtMoney(grandSpend) : '0'}</div><div class="kpi-sub">₩ · ${curYear}.${String(curMonth).padStart(2,'0')}</div></div>
     <div class="kpi-card"><div class="kpi-label">총 유입 DB</div><div class="kpi-value">${grandDB ? fmtMoney(grandDB) : '0'}${grandInvalidDB > 0 ? `<span style="color:var(--red);font-size:18px;margin-left:8px;">(${fmtMoney(grandInvalidDB)})</span>` : ''}</div><div class="kpi-sub">건 · ${curYear}.${String(curMonth).padStart(2,'0')}</div></div>
+    ${phoneKpiCard}
     <div class="kpi-card"><div class="kpi-label">평균 DB 단가</div><div class="kpi-value" style="color:var(--accent)">${grandCPA ? fmtMoney(grandCPA) : '-'}</div><div class="kpi-sub">₩ / 건</div></div>
     <div class="kpi-card"><div class="kpi-label">총 매출</div><div class="kpi-value">${grandRevenue ? fmtMoney(grandRevenue) : '0'}</div><div class="kpi-sub">₩ · ${curYear}.${String(curMonth).padStart(2,'0')}</div></div>
     <div class="kpi-card"><div class="kpi-label">전체 ROAS</div><div class="kpi-value" style="color:${grandROAS&&Number(grandROAS)>=100?'var(--accent)':'var(--red)'}">${grandROAS ? fmtMoney(grandROAS)+'%' : '-'}</div><div class="kpi-sub">매출 ÷ 광고비</div></div>
     <div class="kpi-card"><div class="kpi-label">집행 매체 수</div><div class="kpi-value">${summaries.filter(s=>s.spend>0).length}</div><div class="kpi-sub">/ 5개 매체</div></div>
   </div>`;
 
-  const mediaRows = summaries.map(s => `
+  const phoneHeaderCell = showPhone ? `<th>전화 클릭</th>` : '';
+
+  const mediaRows = summaries.map(s => {
+    const phoneCell = showPhone
+      ? `<td style="color:${s.phoneClicks > 0 ? 'var(--accent)' : 'var(--text-mute)'};">${s.phoneClicks ? fmtMoney(s.phoneClicks) : '-'}</td>`
+      : '';
+    return `
     <tr>
       <td><span class="media-badge" style="background:${s.color}22;color:${s.color}"><span style="width:7px;height:7px;border-radius:50%;background:${s.color};display:inline-block;"></span>${s.name}</span></td>
       <td>${s.spend   ? fmtMoney(s.spend)   : '-'}</td>
       <td>${s.db      ? fmtMoney(s.db)      : '-'}${s.invalidDb > 0 ? ` <span style="color:var(--red);">(${fmtMoney(s.invalidDb)})</span>` : ''}</td>
+      ${phoneCell}
       <td style="color:${s.cpa?'var(--green)':'var(--text-mute)'}">${s.cpa ? fmtMoney(s.cpa)+' ₩' : '-'}</td>
       <td>${s.revenue ? fmtMoney(s.revenue) : '-'}</td>
       <td style="color:${s.roas?(Number(s.roas)>=100?'var(--accent)':'var(--red)'):'var(--text-mute)'}">${s.roas ? fmtMoney(s.roas)+'%' : '-'}</td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
+
+  const grandPhoneFooter = showPhone
+    ? `<td style="color:${grandPhone > 0 ? 'var(--accent)' : 'var(--text-mute)'};">${grandPhone ? fmtMoney(grandPhone) : '-'}</td>`
+    : '';
 
   document.getElementById('content').innerHTML = toggleHtml + `
     ${kpiHtml}
@@ -2221,12 +2281,13 @@ function renderDashboard() {
     </div>
     <div class="dash-table-wrap">
       <table class="dash-table">
-        <thead><tr><th>매체</th><th>소진 광고비 (₩)</th><th>유입 DB (건)</th><th>DB 단가 (₩)</th><th>매출 (₩)</th><th>ROAS</th></tr></thead>
+        <thead><tr><th>매체</th><th>소진 광고비 (₩)</th><th>유입 DB (건)</th>${phoneHeaderCell}<th>DB 단가 (₩)</th><th>매출 (₩)</th><th>ROAS</th></tr></thead>
         <tbody>${mediaRows}</tbody>
         <tfoot><tr>
           <td>전체 합계</td>
           <td>${grandSpend   ? fmtMoney(grandSpend)   : '-'}</td>
           <td>${grandDB      ? fmtMoney(grandDB)      : '-'}${grandInvalidDB > 0 ? ` <span style="color:var(--red);">(${fmtMoney(grandInvalidDB)})</span>` : ''}</td>
+          ${grandPhoneFooter}
           <td>${grandCPA     ? fmtMoney(grandCPA)+' ₩' : '-'}</td>
           <td>${grandRevenue ? fmtMoney(grandRevenue) : '-'}</td>
           <td>${grandROAS    ? fmtMoney(grandROAS)+'%' : '-'}</td>

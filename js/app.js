@@ -1195,14 +1195,20 @@ async function renderLeads() {
       return;
     }
 
-    // 해당 월 필터링 + 오름차순 정렬
+    // 해당 월 필터링 + submittedAt 기준 오름차순 정렬 (오래된순, 최신은 아래)
     window._leadsAllEntries = Object.entries(val)
       .filter(([, v]) => {
         if (!v.submittedAt) return false;
         const d = new Date(v.submittedAt);
         return d.getFullYear() === curYear && d.getMonth() + 1 === curMonth;
       })
-      .sort((a, b) => a[0].localeCompare(b[0]));
+      .sort((a, b) => {
+        const dateA = a[1].submittedAt ? new Date(a[1].submittedAt).getTime() : 0;
+        const dateB = b[1].submittedAt ? new Date(b[1].submittedAt).getTime() : 0;
+        if (dateA !== dateB) return dateA - dateB;
+        // submittedAt이 같거나 둘 다 없으면 push key로 fallback (오름차순)
+        return a[0].localeCompare(b[0]);
+      });
 
     renderLeadsTable(window._leadsAllEntries);
     autoFillMediaDB(window._leadsAllEntries, curYear, curMonth);

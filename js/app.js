@@ -213,10 +213,8 @@ function initLeadsNotification() {
     if (submittedAt < startTime) return;
 
     const now = new Date();
-    const day = now.getDay();
     const hour = now.getHours();
-    if (day === 0 || day === 6) return;
-    if (hour < 9 || hour >= 18) return;
+    if (hour < 8 || hour >= 20) return;
 
     if (Notification.permission !== 'granted') return;
 
